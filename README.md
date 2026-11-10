@@ -4,7 +4,7 @@
 
 An in-memory key-value database server, built from scratch in C++20 to learn systems programming: manual memory management, networking, and performance. The goal is for the real `redis-cli` to be able to connect to it.
 
-> 🚧 **Status:** week 3 of 6 done. The storage engine (hash table) is complete and tested. The TCP server is next.
+> 🚧 **Status:** week 3 of 6 done. A hash table storage engine and an event-driven TCP server (poll()) serving many clients at once. Week 4 (RESP so the real `redis-cli` can connect) is in progress.
 
 ## Roadmap
 - [x] **Week 1:** hash table from scratch (separate chaining, manual memory, resizing) + unit tests

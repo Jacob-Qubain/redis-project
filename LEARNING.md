@@ -165,3 +165,109 @@ Header: `#include <poll.h>`.
 
 ## Words to know by the end of week 3
 event loop, I/O multiplexing, `poll`/`select`/`epoll`/`kqueue`, readiness, blocking vs non-blocking, file descriptor table, C10K problem
+
+---
+
+# Week 4: Speak Real Redis (RESP) + Key Expiry
+
+**Goal:** run your server, then in another terminal run `redis-cli -p 6380`, type `SET name jacob` and `GET name`, and see `OK` and `"jacob"` come back. That's the actual Redis client, unmodified, talking to code you wrote.
+**Three parts:** (A) RESP parser + reply encoders, which is pure logic with tests; (B) plug it into the server; (C) key expiry (TTL).
+
+## Why a new protocol?
+Week 2's rule was "one line = one command." That breaks the moment a value contains a newline, and there's no way to send binary data. Real Redis uses **RESP**: every string says **how long it is** before the bytes. That's called **length-prefixed framing**, the other classic way to frame a byte stream (you already know the first one, delimiter framing).
+
+What `redis-cli` sends for `SET name jacob`:
+```
+*3\r\n            array of 3 items
+$3\r\nSET\r\n     bulk string: 3 bytes, the bytes, \r\n
+$4\r\nname\r\n
+$5\r\njacob\r\n
+```
+What you send back depends on the reply type:
+
+| Reply | Bytes | Used for |
+|---|---|---|
+| Simple string | `+OK\r\n` | `OK`, `PONG` |
+| Error | `-ERR unknown command\r\n` | all errors |
+| Integer | `:1\r\n` | `DEL`, `TTL`, `EXPIRE` |
+| Bulk string | `$5\r\njacob\r\n` | `GET` when the key exists |
+| Null | `$-1\r\n` | `GET` when it doesn't |
+
+## Part A: `src/resp.cpp` (session 1, ~90 min)
+Files: `src/resp.hpp` (read the comments first), `src/resp.cpp` (stubs), `tests/test_resp.cpp` (9 tests; run `./dev.sh test`).
+
+### Step 1: the encoders (~15 min)
+Start here, they're one line each. Pieces you need:
+- Joining strings: `"+" + s + "\r\n"` works just like Java.
+- Number to string: `std::to_string(n)`, like Java's `String.valueOf(n)`.
+- Length of a string: `s.size()`, like `s.length()`.
+
+Do these first and you'll get 3 tests passing quickly.
+
+### Step 2: `parse_command` (~60 min)
+Think of it as a **cursor** (`std::size_t pos`) walking through `buf`. Three outcomes:
+- **Complete:** you got through the whole array. Return the args and `consumed = pos`.
+- **Incomplete:** you ran out of bytes partway. Return Incomplete; the server will call you again after the next `read()`.
+- **Error:** a byte is wrong (not `*`, not `$`, not a number, or no `\r\n` where one must be).
+
+The plan:
+```
+if buf is empty                      -> Incomplete
+if buf[0] != '*'                     -> Error
+read the number after '*' up to "\r\n"    (this is the count)
+repeat count times:
+    if pos is at the end of buf      -> Incomplete
+    if buf[pos] != '$'               -> Error
+    read the number after '$' up to "\r\n" (this is len)
+    if buf doesn't have len + 2 more bytes  -> Incomplete
+    if the 2 bytes after the string aren't "\r\n" -> Error
+    args.push_back(the len bytes); move pos past them and the \r\n
+-> Complete
+```
+**You'll read a number twice** (after `*` and after `$`), so write a small helper function for it. Something like:
+```cpp
+// Reads digits from buf starting at pos, up to "\r\n".
+// On success: stores the number in out, moves pos past the "\r\n", returns true.
+static bool read_number(const std::string& buf, std::size_t& pos, long long& out /*, ... */);
+```
+`static` here means "private to this file," like a `private static` helper in Java. The `&` parameters let the helper **change the caller's variables**, which is how you return more than one thing. Java can't do that with primitives; C++ can. You'll also need a way to say "Incomplete vs Error" when it fails. That's your call (an extra `bool&` works, or return a `ParseStatus`).
+
+Java to C++ cheat sheet for this part:
+
+| Java | C++ |
+|---|---|
+| `s.indexOf("\r\n", from)` | `s.find("\r\n", from)`, returns `std::string::npos` if not found (Java gives -1) |
+| `s.substring(a, b)` (end index) | `s.substr(a, count)` (**a length**, not an end index!) |
+| `Long.parseLong(t)` | `std::stoll(t)`, but it **throws** on garbage, so check the characters are digits first (`std::isdigit` from `<cctype>`) |
+| `s.charAt(i)` | `s[i]` (no bounds check, so check `i < s.size()` first) |
+| `list.add(x)` | `args.push_back(x)` |
+
+**The test that will catch you:** "every partial command is Incomplete." It feeds you the first 0, 1, 2, ... bytes of a command, so every place you look at `buf[pos]` or call `substr` needs to check there are enough bytes first. If you get an Error or an AddressSanitizer crash there, that's what's going on.
+
+**Done:** all 24 tests pass. Commit:
+```bash
+git add -A && git commit -m "RESP parser and reply encoders"
+```
+
+## Part B: plug RESP into the server (session 2)
+1. **Change the commands to take args, not a line.** Replace `handle_command(db, line)` with
+   `std::string execute(HashTable& db, const std::vector<std::string>& args);`
+   It returns the **RESP-encoded** reply (`encode_simple("OK")`, `encode_bulk(*value)`, `encode_null()`, ...). Nice side effect: the whole string-cleaning part (`\r`, spaces, `istringstream`) goes away, because RESP already split the words for you. `args[0]` is the command, `args.size()` is the argument count. The tests in `tests/test_commands.cpp` get rewritten for the new shape.
+2. **Swap the framing loop in `main.cpp`.** The `find("\n")` loop becomes:
+   ```
+   loop:
+       r = parse_command(pending[fd])
+       Incomplete -> break (wait for more bytes)
+       Error      -> send an error, close the client
+       Complete   -> erase r.consumed bytes from pending[fd], write(execute(db, r.args))
+   ```
+3. **Try it with `redis-cli -p 6380`.** When it connects it also sends a `COMMAND DOCS` command. Your server answers "unknown command," and that's fine: redis-cli shrugs and works anyway.
+
+## Part C: key expiry, aka TTL (session 3)
+New commands: `EXPIRE key seconds` → `:1` (or `:0` if no such key), `TTL key` → seconds left (`:-1` = no expiry, `:-2` = no such key), and `SET key value EX seconds`.
+- **Where to store it:** a second table, **key → expiry time in milliseconds**. That's how real Redis does it.
+- **Lazy expiry:** don't run timers. Whenever a command touches a key, check "is it past its expiry?" first; if so, delete it and act like it was never there.
+- **Testing time without sleeping:** tests can't wait 10 real seconds. So `execute` gets the current time **passed in** (`long long now_ms`), and the tests just pass bigger numbers to "travel forward." The server passes the real clock. This trick is called **dependency injection**, and interviewers like hearing it.
+
+## Words to know by the end of week 4
+RESP, length-prefixed vs delimiter framing, binary-safe, wire protocol, lazy expiry, TTL, dependency injection (passing in the clock)
