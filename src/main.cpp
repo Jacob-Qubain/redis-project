@@ -10,9 +10,9 @@
 #include <vector>
 #include <poll.h>
 #include <unordered_map>
-
 #include "commands.hpp"
 #include "hash_table.hpp"
+#include "resp.hpp"
 
 int main() {
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -81,14 +81,29 @@ int main() {
 
             pending[fd].append(buf, n);
 
-            std::size_t pos;
-            while ((pos = pending[fd].find("\n")) != std::string::npos) {
-                std::string line = pending[fd].substr(0, pos);
-                pending[fd].erase(0, pos + 1);
-                std::string reply = handle_command(db, line) + "\n";
+            bool bad = false;
+            while (true) {
+                ParseResult r = parse_command(pending[fd]);
+                if (r.status == ParseStatus::Incomplete) {
+                    break;
+                }
+                if (r.status == ParseStatus::Error) {
+                    bad = true;
+                    break;
+                }
+                pending[fd].erase(0, r.consumed);
+
+                std::string reply = execute(db, r.args);
                 write(fd, reply.data(), reply.size());
             }
 
+            if (bad) {
+                close(fd);
+                pending.erase(fd);
+                fds[i] = fds.back();
+                fds.pop_back();
+                continue;
+            }
             ++i;
         }
     }

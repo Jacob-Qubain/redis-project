@@ -4,7 +4,6 @@
 #include <string>
 #include <vector>
 
-// Week 4: RESP, the protocol the real redis-cli speaks.
 //
 // A client sends every command as an ARRAY of BULK STRINGS. "SET name jacob" arrives as:
 //   *3\r\n          <- array of 3 items
