@@ -264,10 +264,21 @@ git add -A && git commit -m "RESP parser and reply encoders"
 3. **Try it with `redis-cli -p 6380`.** When it connects it also sends a `COMMAND DOCS` command. Your server answers "unknown command," and that's fine: redis-cli shrugs and works anyway.
 
 ## Part C: key expiry, aka TTL (session 3)
-New commands: `EXPIRE key seconds` → `:1` (or `:0` if no such key), `TTL key` → seconds left (`:-1` = no expiry, `:-2` = no such key), and `SET key value EX seconds`.
-- **Where to store it:** a second table, **key → expiry time in milliseconds**. That's how real Redis does it.
-- **Lazy expiry:** don't run timers. Whenever a command touches a key, check "is it past its expiry?" first; if so, delete it and act like it was never there.
-- **Testing time without sleeping:** tests can't wait 10 real seconds. So `execute` gets the current time **passed in** (`long long now_ms`), and the tests just pass bigger numbers to "travel forward." The server passes the real clock. This trick is called **dependency injection**, and interviewers like hearing it.
+New commands: `EXPIRE key seconds`, `TTL key`, and `SET key value EX seconds`. The full reply table is in `src/commands.hpp`; the tests are at the bottom of `tests/test_commands.cpp`.
+
+**The design (same as real Redis):**
+- **Two tables.** `db.data` holds key -> value. `db.expires` holds key -> the time it expires in milliseconds, saved as text. Only keys with an expiry are in `db.expires`.
+- **Lazy expiry.** No timers. Every command that touches a key first asks "is this key past its expiry?" If yes, erase it from both tables, then carry on as if it was never there.
+- **The clock is passed in.** `execute` takes `now_ms` as a parameter. The server passes the real clock; the tests pass made-up numbers to "travel forward" without sleeping. This is called **dependency injection**.
+
+**Steps:**
+1. Make it compile again: new `execute` signature, `db.` becomes `db.data.`, and `main.cpp` passes the clock.
+2. Write `static void expire_if_needed(Database& db, const std::string& key, long long now_ms)` and call it at the top of GET and DEL.
+3. Write `static bool parse_int(const std::string& s, long long& out)` (digits only; you did the same check in `read_number`).
+4. Add `EXPIRE` and `TTL`.
+5. Extend `SET`: 3 words = plain SET (and erase any old expiry); 5 words = `EX seconds`.
+
+**Known limitation (say this in interviews):** a key that expires and is never touched again stays in memory forever. Real Redis also runs a background job that samples random keys and deletes the expired ones ("active expiry").
 
 ## Words to know by the end of week 4
 RESP, length-prefixed vs delimiter framing, binary-safe, wire protocol, lazy expiry, TTL, dependency injection (passing in the clock)

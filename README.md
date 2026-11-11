@@ -4,13 +4,13 @@
 
 An in-memory key-value database server, built from scratch in C++20 to learn systems programming: manual memory management, networking, and performance. The goal is for the real `redis-cli` to be able to connect to it.
 
-> 🚧 **Status:** week 3 of 6 done. A hash table storage engine and an event-driven TCP server (poll()) serving many clients at once. Week 4 (RESP so the real `redis-cli` can connect) is in progress.
+> 🚧 **Status:** week 4 of 6 done. The real `redis-cli` connects to it: an event-driven TCP server (`poll()`) that speaks RESP, with `GET` / `SET` / `DEL` / `EXPIRE` / `TTL`. Persistence is next.
 
 ## Roadmap
 - [x] **Week 1:** hash table from scratch (separate chaining, manual memory, resizing) + unit tests
 - [x] **Week 2:** blocking TCP server with `GET` / `SET` / `DEL`
 - [x] **Week 3:** non-blocking event loop with `poll()` (many clients at once)
-- [ ] **Week 4:** RESP protocol so the real `redis-cli` can connect + key expiry (TTL)
+- [x] **Week 4:** RESP protocol so the real `redis-cli` can connect + key expiry (TTL)
 - [ ] **Week 5:** append-only-file persistence
 - [ ] **Week 6:** benchmarks with `redis-benchmark`, architecture diagram
 

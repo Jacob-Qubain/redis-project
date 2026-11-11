@@ -10,9 +10,16 @@
 #include <vector>
 #include <poll.h>
 #include <unordered_map>
+#include <chrono>
 #include "commands.hpp"
 #include "hash_table.hpp"
 #include "resp.hpp"
+
+
+static long long now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
 
 int main() {
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -43,7 +50,7 @@ int main() {
 
     std::cout << "mini-redis listening on port 6380" << std::endl;
 
-    HashTable db;
+    Database db;
     std::vector<pollfd> fds;
     fds.push_back({server_fd, POLLIN, 0});
     std::unordered_map<int, std::string> pending;   // client fd -> that client's buffer
@@ -93,7 +100,7 @@ int main() {
                 }
                 pending[fd].erase(0, r.consumed);
 
-                std::string reply = execute(db, r.args);
+                std::string reply = execute(db, r.args, now_ms());
                 write(fd, reply.data(), reply.size());
             }
 
