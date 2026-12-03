@@ -14,11 +14,15 @@
 #include "commands.hpp"
 #include "hash_table.hpp"
 #include "resp.hpp"
+#include <fstream>
+#include <sstream>
+#include "aof.hpp"
+#include <filesystem>
 
 
 static long long now_ms() {
     using namespace std::chrono;
-    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 int main() {
@@ -51,6 +55,20 @@ int main() {
     std::cout << "mini-redis listening on port 6380" << std::endl;
 
     Database db;
+    {
+        std::ifstream in("appendonly.aof", std::ios::binary);
+        std::stringstream whole;
+        whole << in.rdbuf();        // read the entire file into memory
+        std::size_t good = 0;
+        if (!aof_replay(db, whole.str(), now_ms(), good)) {
+            std::cerr << "appendonly.aof is corrupt" << std::endl;
+            return 1;
+        }
+        if (good < whole.str().size()) {
+            std::filesystem::resize_file("appendonly.aof", good); //cutt off broken tail
+        }
+    }
+    std::ofstream aof("appendonly.aof", std::ios::binary | std::ios::app);   // app = append, don't wipe it
     std::vector<pollfd> fds;
     fds.push_back({server_fd, POLLIN, 0});
     std::unordered_map<int, std::string> pending;   // client fd -> that client's buffer
@@ -100,7 +118,13 @@ int main() {
                 }
                 pending[fd].erase(0, r.consumed);
 
-                std::string reply = execute(db, r.args, now_ms());
+                long long now = now_ms();
+                std::string reply = execute(db, r.args, now);
+                std::string entry = aof_entry(r.args, reply, now);
+                if (!entry.empty()) {
+                    aof << entry;
+                    aof.flush();
+                }
                 write(fd, reply.data(), reply.size());
             }
 

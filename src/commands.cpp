@@ -127,5 +127,22 @@ std::string execute(Database& db, const std::vector<std::string>& args, long lon
         }
         return encode_integer((std::stoll(*when) - now_ms) / 1000);
     }
+    if (cmd == "PEXPIREAT") {
+        if (args.size() != 3) {
+            return encode_error("ERR wrong number of arguments");
+        }
+        std::string key = args[1];
+        long long at;
+        if (!parse_int(args[2], at)) {
+            return encode_error("ERR value is not an integer or out of range");
+        }
+        expire_if_needed(db, key, now_ms);
+        std::optional<std::string> value = db.data.get(key);
+        if (value == std::nullopt) {
+            return encode_integer(0);
+        }
+        db.expires.set(key, std::to_string(at));
+        return encode_integer(1);
+    }
     return encode_error("ERR unknown command");
 }

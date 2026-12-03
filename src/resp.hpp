@@ -35,3 +35,8 @@ std::string encode_error(const std::string& msg);   // "ERR x"  -> "-ERR x\r\n"
 std::string encode_integer(long long n);            // 1        -> ":1\r\n"
 std::string encode_bulk(const std::string& s);      // "jacob"  -> "$5\r\njacob\r\n"
 std::string encode_null();                          //          -> "$-1\r\n"  (a missing key)
+
+// Week 5: encode a whole command the way a client sends it (an array of bulk strings).
+//   {"SET", "name", "jacob"} -> "*3\r\n$3\r\nSET\r\n$4\r\nname\r\n$5\r\njacob\r\n"
+// The append-only file stores commands in exactly this format, so parse_command can read it back.
+std::string encode_command(const std::vector<std::string>& args);

@@ -87,3 +87,12 @@ std::string encode_bulk(const std::string& s) {
 std::string encode_null() {
     return "$-1\r\n";
 }
+
+// TODO(week 5, step 1): replace this stub. See resp.hpp.
+std::string encode_command(const std::vector<std::string>& args) {
+    std::string out = "*" + std::to_string(args.size()) + "\r\n";
+    for (const std::string& a : args) {
+        out += "$" + std::to_string(a.size()) + "\r\n" + a + "\r\n";
+    }
+    return out;
+}

@@ -282,3 +282,76 @@ New commands: `EXPIRE key seconds`, `TTL key`, and `SET key value EX seconds`. T
 
 ## Words to know by the end of week 4
 RESP, length-prefixed vs delimiter framing, binary-safe, wire protocol, lazy expiry, TTL, dependency injection (passing in the clock)
+
+---
+
+# Week 5: Survive a Restart (Append-Only File)
+
+**Goal:** `SET name jacob`, stop the server with Ctrl+C, start it again, `GET name` → `"jacob"`.
+
+## The idea
+Right now everything lives in memory, so stopping the server wipes it. The fix real Redis uses: **write down every command that changes data** in a file (`appendonly.aof`), and on startup **run the whole file again**. It's like replaying a diary to rebuild your day.
+
+The neat part: the file stores commands in **RESP**, the exact format `redis-cli` sends. So reading the file back is just your week 4 parser in a loop. You've already written the hard half.
+
+```
+appendonly.aof
+*3\r\n$3\r\nSET\r\n$4\r\nname\r\n$5\r\njacob\r\n      <- SET name jacob
+*2\r\n$3\r\nDEL\r\n$3\r\ntmp\r\n                       <- DEL tmp
+*3\r\n$9\r\nPEXPIREAT\r\n$1\r\nt\r\n$13\r\n1796...\r\n  <- t dies at this exact moment
+```
+
+## The one tricky part: time
+If the file says `EXPIRE t 100` ("100 seconds from now") and you restart a day later, replaying it would give `t` a fresh 100 seconds. Wrong. So expiry is written down as an **exact moment**: `PEXPIREAT t 1796...` ("t dies at this millisecond"). Real Redis does the same rewrite.
+
+That also means the clock must be a real date-and-time clock. `steady_clock` (what `main.cpp` uses now) restarts from zero when the computer reboots, so a saved moment would mean nothing later. Switch to `system_clock`, which counts milliseconds since Jan 1, 1970.
+
+## Steps (tests in `tests/test_aof.cpp`, run `./dev.sh test` after each)
+1. **`encode_command`** in `src/resp.cpp`: the reverse of `parse_command`. `"*"` + the count + `"\r\n"`, then `encode_bulk` of each word. About 4 lines. (2 tests)
+2. **`PEXPIREAT key ms`** in `src/commands.cpp`: a copy of your EXPIRE branch, except the number is already the exact moment, so no `now_ms + secs * 1000`. (2 tests)
+3. **`aof_entry`** in `src/aof.cpp`: decides what to write down. The rules are in `src/aof.hpp`. (4 tests)
+4. **`aof_replay`** in `src/aof.cpp`: a loop like the one in `main.cpp`. Parse a command from where you are, run it with `execute`, move forward by `consumed`. Incomplete means the end (return true); Error means a broken file (return false). (5 tests)
+5. **Wire it into `main.cpp`:** switch the clock, replay the file before the loop, append after each command. Then try the restart test by hand.
+
+## Words to know by the end of week 5
+durability, append-only log, replay, write-ahead log (databases like Postgres use the same idea), fsync, wall clock vs monotonic clock, log compaction (what you'd add next)
+
+---
+
+# Week 6: Measure It, Speed It Up, Write It Up
+
+**Goal:** real numbers for the README and resume, one performance bug found and fixed with before/after measurements, and a README a recruiter can read in 60 seconds.
+
+## Step 1: Benchmark (Release build, no sanitizers)
+```bash
+./dev.sh serve                                                          # terminal 1
+redis-benchmark -p 6380 -t set,get -n 100000 -c 50 -q                   # terminal 2: 50 clients
+redis-benchmark -p 6380 -t set,get -n 200000 -c 50 -P 16 -q             # 16 commands per round trip ("pipelining")
+```
+Run real Redis on the same machine for comparison (port 6390 so it doesn't clash):
+```bash
+redis-server --port 6390 --save "" --appendonly yes --appendfsync no --daemonize yes
+redis-benchmark -p 6390 -t set,get -n 100000 -c 50 -q
+redis-cli -p 6390 shutdown nosave
+```
+Always compare against something on the **same machine**. A number on its own means nothing.
+
+## Step 2: The restart is O(n²). Find it, fix it, prove it
+After the benchmark, `appendonly.aof` holds about 300,000 commands. Restarting took **30.7 seconds**. Doubling the file roughly quadruples the time, which is the fingerprint of O(n²).
+
+**Why:** in `aof_replay`, `contents.substr(pos)` **copies** the whole rest of the file every loop: 300,000 copies of up to 13 MB each.
+
+**Fix:** `std::string_view`, a read-only *window* into a string. It's just a pointer plus a length, so its `substr` makes a new window instead of copying. It's like Java's `CharSequence.subSequence`, but guaranteed not to copy.
+
+Changes:
+1. `resp.hpp`: `#include <string_view>`, and `parse_command(std::string_view buf)`.
+2. `resp.cpp`: the same type for `parse_command` and `read_number`. Two places then need a real `std::string` built from the view: `digits` (`std::stoll` only takes a string) and the word you `push_back` into `args`. Construct one: `std::string(buf.substr(pos, len))`.
+3. `aof.cpp`: `parse_command(std::string_view(contents).substr(pos))`.
+
+Then restart against the same big file and time it again.
+
+## Step 3: Write-up
+The README gets an architecture diagram, the benchmark table, design decisions, and "what I'd do next."
+
+## Words to know by the end of week 6
+throughput vs latency, p50/p99, pipelining, O(n²) vs O(n), profiling, `std::string_view`, benchmark methodology

@@ -3,3 +3,4 @@ build-release/
 .cache/
 compile_commands.json
 .DS_Store
+appendonly.aof

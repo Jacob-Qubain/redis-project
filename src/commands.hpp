@@ -23,6 +23,9 @@ struct Database {
 //   GET key                 -> encode_bulk(value), or encode_null() if missing
 //   DEL key                 -> encode_integer(1) if it existed, encode_integer(0) if not
 //   EXPIRE key secs         -> encode_integer(1) if the key exists, encode_integer(0) if not
+//   PEXPIREAT key ms        -> like EXPIRE, but ms is the exact moment it dies (milliseconds
+//                              since 1970), not "seconds from now". The append-only file uses it.
+//                              encode_integer(1) if the key exists, encode_integer(0) if not
 //   TTL key                 -> seconds left; encode_integer(-1) if the key has no expiry,
 //                              encode_integer(-2) if the key doesn't exist
 // An expired key behaves exactly like a key that was never set, for every command.
