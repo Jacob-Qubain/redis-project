@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 //
@@ -27,7 +28,7 @@ struct ParseResult {
 };
 
 // Try to parse ONE command from the front of buf. Does not modify buf.
-ParseResult parse_command(const std::string& buf);
+ParseResult parse_command(const std::string_view buf);
 
 // Replies. Each returns the complete bytes to write() back, including the final \r\n.
 std::string encode_simple(const std::string& s);    // "OK"     -> "+OK\r\n"

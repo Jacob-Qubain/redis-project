@@ -5,13 +5,13 @@
 #include <vector>
 
 
-static ParseStatus read_number(const std::string& buf, std::size_t& pos, long long& out) {
+static ParseStatus read_number(const std::string_view buf, std::size_t& pos, long long& out) {
     std::size_t end = buf.find("\r\n", pos);
     if (end == std::string::npos) {
         return  ParseStatus::Incomplete;
     }
 
-    std::string digits = buf.substr(pos, end - pos);
+    std::string digits(buf.substr(pos, end - pos));
 
     if (digits.empty()) {
         return ParseStatus::Error;
@@ -28,7 +28,7 @@ static ParseStatus read_number(const std::string& buf, std::size_t& pos, long lo
     return ParseStatus::Complete;
 }
 
-ParseResult parse_command(const std::string& buf) {
+ParseResult parse_command(const std::string_view buf) {
     if (buf.size() == 0) {
         return {ParseStatus::Incomplete, {}, 0};
     }
@@ -62,7 +62,7 @@ ParseResult parse_command(const std::string& buf) {
         if (buf[pos + len] != '\r' || buf[pos + len + 1] != '\n') {
             return {ParseStatus::Error, {}, 0};
         }
-        args.push_back(buf.substr(pos, len));
+        args.push_back(std::string(buf.substr(pos, len)));
         pos = pos + len + 2;
     }
     return {ParseStatus::Complete, args, pos};

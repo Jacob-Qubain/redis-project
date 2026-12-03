@@ -38,7 +38,7 @@ std::string aof_entry(const std::vector<std::string>& args, const std::string& r
 bool aof_replay(Database& db, const std::string& contents, long long now_ms, std::size_t& good_bytes) {
     std::size_t pos = 0;
     while (pos < contents.size()) {
-        ParseResult r = parse_command(contents.substr(pos));
+        ParseResult r = parse_command(std::string_view(contents).substr(pos));
         if (r.status == ParseStatus::Incomplete) {
             good_bytes = pos;
             return true;
